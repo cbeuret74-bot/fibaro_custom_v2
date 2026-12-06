@@ -236,7 +236,7 @@ class FibaroController:
     def link_main_devices_to_hub(self, via_device_id: str) -> None:
         """Link all main devices to the hub via device."""
         for device_info in self._device_infos.values():
-            device_info["via_device_id"] = via_device_id
+            device_info.via_device_id = via_device_id
 
     def get_device_info(self, device: DeviceModel) -> DeviceInfo:
         """Get the device info by fibaro device id."""
@@ -248,7 +248,7 @@ class FibaroController:
 
     def get_all_device_identifiers(self) -> list[set[tuple[str, str]]]:
         """Get all identifiers of fibaro integration."""
-        return [device["identifiers"] for device in self._device_infos.values()]
+        return [device.identifiers for device in self._device_infos.values()]
 
     def get_room_name(self, room_id: int) -> str | None:
         """Get the room name by room id."""
