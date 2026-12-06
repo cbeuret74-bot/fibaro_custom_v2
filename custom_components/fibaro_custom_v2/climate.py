@@ -377,7 +377,7 @@ class FibaroThermostat(FibaroEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if self._temp_sensor_device:
             device = self._temp_sensor_device
