@@ -3,6 +3,7 @@ provides methods to register listeners for specific devices.
 """
 
 import logging
+import time
 from typing import Any
 from collections.abc import Callable
 
@@ -93,6 +94,8 @@ class FibaroStateMultiplexer:
         self, device: DeviceModel, state_change: FibaroStateChange
     ) -> None:
         # update the internal data object to keep it always current
+        if state_change.property_changes:
+            device.last_seen = int(time.time())
         for key, value in state_change.property_changes.items():
             device.properties[key] = value
             _LOGGER.debug(
