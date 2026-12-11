@@ -39,6 +39,7 @@ Via HACS (dépôt personnalisé) ou copie manuelle du dossier
 
 ## Version
 
+2.3.1 — regroupement par parentId meme si le maitre est invisible (compte non admin)
 2.3.0 — deduplication batterie, sabotage / connectivite / firmware, last_breached
 2.2.0 — capteurs de batterie, classement des appareils par type
 2.1.0 — resynchronisé avec le code officiel HA core 2026.9.0
