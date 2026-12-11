@@ -1,7 +1,8 @@
 """Support for Fibaro sensors."""
 
+from collections.abc import Mapping
 from contextlib import suppress
-from typing import override
+from typing import Any, override
 
 from .pyfibaro.fibaro_device import DeviceModel
 
@@ -14,6 +15,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     LIGHT_LUX,
+    EntityCategory,
     Platform,
     UnitOfEnergy,
     UnitOfPower,
@@ -88,6 +90,7 @@ ADDITIONAL_SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SensorEntityDescription(
         key="power",
@@ -95,6 +98,7 @@ ADDITIONAL_SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
 )
 
@@ -140,7 +144,57 @@ async def async_setup_entry(
         if entity_description.key in device.properties
     )
 
+    # Battery sensors: one per fibaro device which reports a batteryLevel.
+    # The battery is usually reported by the master (parent) device which has
+    # no entity of its own, so we scan all devices, not only the mapped ones.
+    entities.extend(
+        FibaroBatterySensor(device)
+        for device in controller.get_all_devices()
+        if device.has_battery_level
+        and (device.has_interface("battery") or "batteryLevel" in device.properties)
+    )
+
     async_add_entities(entities, True)
+
+
+BATTERY_SENSOR_DESCRIPTION = SensorEntityDescription(
+    key="battery",
+    name="Battery",
+    native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+    device_class=SensorDeviceClass.BATTERY,
+    state_class=SensorStateClass.MEASUREMENT,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
+
+class FibaroBatterySensor(FibaroEntity, SensorEntity):
+    """Battery level of a Fibaro device, exposed as a dedicated sensor."""
+
+    def __init__(self, fibaro_device: DeviceModel) -> None:
+        """Initialize the battery sensor."""
+        super().__init__(fibaro_device)
+        self.entity_description = BATTERY_SENSOR_DESCRIPTION
+        self.entity_id = ENTITY_ID_FORMAT.format(f"{self.ha_id}_battery")
+        self._attr_name = BATTERY_SENSOR_DESCRIPTION.name
+        self._attr_unique_id = f"{fibaro_device.unique_id_str}_battery"
+
+    @override
+    def update(self) -> None:
+        """Update the state."""
+        super().update()
+        with suppress(KeyError, ValueError, TypeError):
+            self._attr_native_value = self.fibaro_device.battery_level
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """Expose the raw value (255 = low battery flag on Z-Wave)."""
+        attr = dict(super().extra_state_attributes)
+        with suppress(KeyError, ValueError, TypeError):
+            attr["raw_battery_level"] = int(
+                self.fibaro_device.properties.get("batteryLevel")
+            )
+        return attr
 
 
 class FibaroSensor(FibaroEntity, SensorEntity):
