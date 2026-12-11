@@ -34,6 +34,27 @@ SENSOR_TYPES = {
         "mdi:axis-arrow",
         BinarySensorDeviceClass.MOVING,
     ],
+    "com.fibaro.doorWindowSensor": [
+        "Opening",
+        "mdi:door",
+        BinarySensorDeviceClass.OPENING,
+    ],
+    "com.fibaro.FGDW002": ["Opening", "mdi:door", BinarySensorDeviceClass.OPENING],
+    "com.fibaro.FGSS001": ["Smoke", "mdi:smoke-detector", BinarySensorDeviceClass.SMOKE],
+    "com.fibaro.FGFS101": ["Flood", "mdi:water", BinarySensorDeviceClass.MOISTURE],
+    "com.fibaro.lifeDangerSensor": ["Danger", "mdi:alert", BinarySensorDeviceClass.SAFETY],
+    "com.fibaro.securitySensor": ["Security", "mdi:shield", BinarySensorDeviceClass.SAFETY],
+}
+
+# HC3 deviceRole -> device class, used for generic types (com.fibaro.binarySensor)
+ROLE_DEVICE_CLASS = {
+    "MotionSensor": BinarySensorDeviceClass.MOTION,
+    "PresenceSensor": BinarySensorDeviceClass.OCCUPANCY,
+    "DoorSensor": BinarySensorDeviceClass.DOOR,
+    "WindowSensor": BinarySensorDeviceClass.WINDOW,
+    "SmokeSensor": BinarySensorDeviceClass.SMOKE,
+    "FloodSensor": BinarySensorDeviceClass.MOISTURE,
+    "GarageDoor": BinarySensorDeviceClass.GARAGE_DOOR,
 }
 
 
@@ -71,6 +92,10 @@ class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
                 BinarySensorDeviceClass, SENSOR_TYPES[self._fibaro_sensor_type][2]
             )
             self._attr_icon = SENSOR_TYPES[self._fibaro_sensor_type][1]
+        else:
+            role = fibaro_device.properties.get("deviceRole")
+            if role in ROLE_DEVICE_CLASS:
+                self._attr_device_class = ROLE_DEVICE_CLASS[role]
 
     @property
     @override
