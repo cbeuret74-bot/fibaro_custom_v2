@@ -115,6 +115,11 @@ class FibaroEntity(Entity):
 
         if self.fibaro_device.has_battery_level:
             attr[ATTR_BATTERY_LEVEL] = self.fibaro_device.battery_level
+        else:
+            # batteryLevel is usually reported by the parent (master) device
+            parent = self.controller.get_device(self.fibaro_device.parent_fibaro_id)
+            if parent is not None and parent.has_battery_level:
+                attr[ATTR_BATTERY_LEVEL] = parent.battery_level
         if self.fibaro_device.has_armed:
             attr[ATTR_ARMED] = self.fibaro_device.armed
 
