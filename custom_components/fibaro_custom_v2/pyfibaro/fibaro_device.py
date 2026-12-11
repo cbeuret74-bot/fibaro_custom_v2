@@ -29,6 +29,22 @@ class DeviceModel:
         self.raw_data = data
         self._rest_client = rest_client
         self._api_version = api_version
+        # Epoch (seconds) of the last message received from the home center
+        # for this device. Initialized from the HC timestamps, updated by the
+        # state multiplexer on every property change.
+        self.last_seen: int | None = self._initial_last_seen()
+
+    def _initial_last_seen(self) -> int | None:
+        """Best known communication timestamp from the HC properties."""
+        candidates = []
+        for key in ("lastBreached", "lastChanged"):
+            try:
+                value = int(self.properties.get(key) or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value > 0:
+                candidates.append(value)
+        return max(candidates) if candidates else None
 
     @property
     def fibaro_id(self) -> int:
