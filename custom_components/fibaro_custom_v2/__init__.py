@@ -10,7 +10,7 @@ from .pyfibaro.fibaro_client import (
     FibaroClient,
     FibaroConnectFailed,
 )
-from .pyfibaro.fibaro_data_helper import find_master_devices, read_rooms
+from .pyfibaro.fibaro_data_helper import CONTROLLER_TYPES, find_master_devices, read_rooms
 from .pyfibaro.fibaro_device import DeviceModel
 from .pyfibaro.fibaro_device_manager import FibaroDeviceManager
 from .pyfibaro.fibaro_info import InfoModel
@@ -330,27 +330,25 @@ class FibaroController:
         return self._fibaro_device_manager.get_devices()
 
     def one_device_per_physical_device(self, prop: str) -> list[DeviceModel]:
-        """Return one device per physical (master) device which exposes prop.
+        """Return one device per physical device which exposes prop.
 
         On HC3 properties like batteryLevel, tamper, dead or firmwareUpdate
-        are repeated on the master and on every child endpoint. To avoid
-        duplicated entities we keep the master when it has the property,
-        otherwise the first child which has it.
+        are repeated on the master and on every child endpoint. Endpoints are
+        grouped by their parent id, even when the parent itself is not visible
+        (accounts without admin rights do not see master devices). The master
+        wins when it exposes the property, otherwise the first child does.
         """
+        devices = self._fibaro_device_manager.get_devices()
+        controller_ids = {d.fibaro_id for d in devices if d.type in CONTROLLER_TYPES}
         groups: dict[int, DeviceModel] = {}
-        for device in self._fibaro_device_manager.get_devices():
+        for device in devices:
             if prop not in device.properties:
                 continue
-            if device.fibaro_id in self._device_infos:
-                key = device.fibaro_id
-                groups[key] = device  # master always wins
+            parent = device.parent_fibaro_id
+            if parent == 0 or parent in controller_ids:
+                groups[device.fibaro_id] = device  # master always wins
             else:
-                key = device.parent_fibaro_id
-                if key in self._device_infos:
-                    groups.setdefault(key, device)
-                else:
-                    # orphan (parent is the controller or unknown): own group
-                    groups.setdefault(device.fibaro_id, device)
+                groups.setdefault(parent, device)
         return list(groups.values())
 
     def get_device(self, fibaro_id: int) -> DeviceModel | None:
