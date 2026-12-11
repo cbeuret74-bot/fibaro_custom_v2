@@ -149,9 +149,7 @@ async def async_setup_entry(
     # no entity of its own, so we scan all devices, not only the mapped ones.
     entities.extend(
         FibaroBatterySensor(device)
-        for device in controller.get_all_devices()
-        if device.has_battery_level
-        and (device.has_interface("battery") or "batteryLevel" in device.properties)
+        for device in controller.one_device_per_physical_device("batteryLevel")
     )
 
     async_add_entities(entities, True)
