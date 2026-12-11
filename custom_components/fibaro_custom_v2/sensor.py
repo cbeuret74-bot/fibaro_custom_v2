@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from contextlib import suppress
+from datetime import datetime, timezone
 from typing import Any, override
 
 from .pyfibaro.fibaro_device import DeviceModel
@@ -25,6 +26,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import convert
 
 from . import FibaroConfigEntry
@@ -152,7 +154,73 @@ async def async_setup_entry(
         for device in controller.one_device_per_physical_device("batteryLevel")
     )
 
+    # Last communication timestamp, one per battery powered physical device.
+    # A sleeping device which stopped waking up never reports "dead" nor a
+    # low battery, the only symptom is silence.
+    entities.extend(
+        FibaroLastSeenSensor(group)
+        for group in controller.physical_device_groups()
+        if any(device.has_battery_level for device in group)
+    )
+
     async_add_entities(entities, True)
+
+
+class FibaroLastSeenSensor(FibaroEntity, RestoreEntity, SensorEntity):
+    """Timestamp of the last message received for a physical device."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, group: list[DeviceModel]) -> None:
+        """Initialize with the list of endpoints of the physical device."""
+        super().__init__(group[0])
+        self._group = group
+        self.entity_id = ENTITY_ID_FORMAT.format(f"{self.ha_id}_last_seen")
+        self._attr_name = "Last seen"
+        self._attr_unique_id = f"{group[0].unique_id_str}_last_seen"
+        self._restored: int | None = None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore the previous value and listen to every endpoint."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state and last_state.state not in ("unknown", "unavailable"):
+            with suppress(ValueError):
+                self._restored = int(
+                    datetime.fromisoformat(last_state.state).timestamp()
+                )
+        # the base class already registered group[0]
+        for device in self._group[1:]:
+            self.async_on_remove(
+                self.controller.register(device.fibaro_id, self._update_callback)
+            )
+        self.update()
+        self.async_write_ha_state()
+
+    @override
+    def update(self) -> None:
+        """Take the most recent timestamp known for the physical device."""
+        candidates = [d.last_seen for d in self._group if d.last_seen]
+        if self._restored:
+            candidates.append(self._restored)
+        if candidates:
+            self._attr_native_value = datetime.fromtimestamp(
+                max(candidates), tz=timezone.utc
+            )
+        self._attr_available = True
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """Expose the endpoints and the HC wake up interval."""
+        attr = dict(super().extra_state_attributes)
+        attr["endpoints"] = [d.fibaro_id for d in self._group]
+        wake = self._group[0].properties.get("wakeUpTime")
+        with suppress(TypeError, ValueError):
+            attr["wake_up_interval_s"] = int(wake)
+        return attr
 
 
 BATTERY_SENSOR_DESCRIPTION = SensorEntityDescription(
