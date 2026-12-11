@@ -25,7 +25,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import AnyDeviceEntry, DeviceInfo
 from homeassistant.util import slugify
 
-from .const import CONF_IMPORT_PLUGINS, DOMAIN
+from .const import CONF_IMPORT_PLUGINS, DOMAIN, FIBARO_ROLE_LABELS, FIBARO_TYPE_LABELS
 
 type FibaroConfigEntry = ConfigEntry[FibaroController]
 
@@ -208,7 +208,11 @@ class FibaroController:
                 platform = Platform.SENSOR
 
         # Switches that control lights should show up as lights
-        if platform == Platform.SWITCH and device.properties.get("isLight", False):
+        device_role = device.properties.get("deviceRole")
+        if platform == Platform.SWITCH and (
+            device.properties.get("isLight", False)
+            or device_role in ("Light", "Lamp", "Bulb")
+        ):
             platform = Platform.LIGHT
         if platform == Platform.SWITCH and (
             device.properties.get("deviceRole") == "TvSet"
@@ -216,19 +220,52 @@ class FibaroController:
             platform = Platform.MEDIA_PLAYER
         return platform
 
+    def _device_model_label(self, main_device: DeviceModel) -> str | None:
+        """Build a human readable model label.
+
+        The master device is often a generic com.fibaro.zwaveDevice, so the
+        label is derived from its children when needed, which lets the HA
+        device list be sorted / searched by type (mouvement, volet, ...).
+        """
+        # _device_map is not filled yet at this point, read the raw device list
+        candidates = [main_device] + [
+            device
+            for device in self._fibaro_device_manager.get_devices()
+            if device.parent_fibaro_id == main_device.fibaro_id
+        ]
+        for device in candidates:
+            role = device.properties.get("deviceRole")
+            if role in FIBARO_ROLE_LABELS:
+                return FIBARO_ROLE_LABELS[role]
+        for device in candidates:
+            for key in (device.type, device.base_type):
+                if key in FIBARO_TYPE_LABELS:
+                    return FIBARO_TYPE_LABELS[key]
+        return None
+
     def _create_device_info(self, main_device: DeviceModel) -> None:
         """Create the device info for a main device."""
+        props = main_device.properties
 
-        if "zwaveCompany" in main_device.properties:
-            manufacturer = main_device.properties.get("zwaveCompany")
+        manufacturer = props.get("zwaveCompany") or props.get("manufacturer")
+
+        # "model" on HC3 is the hardware reference (ex: FGMS-001)
+        hw_model = props.get("model")
+        label = self._device_model_label(main_device)
+        if label and hw_model:
+            model = f"{label} ({hw_model})"
         else:
-            manufacturer = None
+            model = label or hw_model
 
         room_name = self.get_room_name(main_device.room_id)
 
         self._device_infos[main_device.fibaro_id] = DeviceInfo(
             identifiers={(DOMAIN, main_device.fibaro_id)},
             manufacturer=manufacturer,
+            model=model,
+            model_id=main_device.type,
+            serial_number=props.get("serialNumber"),
+            sw_version=props.get("zwaveVersion") or props.get("firmwareVersion"),
             name=main_device.name,
             suggested_area=room_name,
         )
@@ -262,6 +299,13 @@ class FibaroController:
         """Return list of all fibaro devices."""
         return self._fibaro_device_manager.get_devices()
 
+    def get_device(self, fibaro_id: int) -> DeviceModel | None:
+        """Return a fibaro device by id (mapped to a platform or not)."""
+        for device in self._fibaro_device_manager.get_devices():
+            if device.fibaro_id == fibaro_id:
+                return device
+        return None
+
     def read_fibaro_info(self) -> InfoModel:
         """Return the general info about the hub."""
         return self._fibaro_info
@@ -292,10 +336,13 @@ class FibaroController:
                     f"{slugify(room_name)}_{slugify(device.name)}_{device.fibaro_id}"
                 )
 
+                # set before the platform check: master devices without
+                # platform still get a battery sensor entity
+                device.unique_id_str = f"{slugify(self.hub_serial)}.{device.fibaro_id}"
+
                 platform = self._map_device_to_platform(device)
                 if platform is None:
                     continue
-                device.unique_id_str = f"{slugify(self.hub_serial)}.{device.fibaro_id}"
                 self._device_map[device.fibaro_id] = device
                 _LOGGER.debug(
                     "%s (%s, %s) -> %s %s",
