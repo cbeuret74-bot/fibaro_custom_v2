@@ -44,6 +44,23 @@ PLATFORMS = [
     Platform.MEDIA_PLAYER,
 ]
 
+# Types which define the nature of a physical device even when it has
+# secondary children (temperature sensor of a thermostat, ...)
+PRIMARY_TYPES = {
+    "com.fibaro.hvac",
+    "com.fibaro.hvacSystem",
+    "com.fibaro.hvacSystemHeat",
+    "com.fibaro.setpoint",
+    "com.fibaro.FGT001",
+    "com.fibaro.thermostatDanfoss",
+    "com.fibaro.doorLock",
+    "com.fibaro.FGPB101",
+    "com.fibaro.remoteSceneController",
+}
+
+# Roles which are usually secondary children of another device
+SECONDARY_ROLES = {"TemperatureSensor", "LightSensor", "HumiditySensor", "Other", "BinarySensor"}
+
 FIBARO_TYPEMAP = {
     # Sensors
     "com.fibaro.multilevelSensor": Platform.SENSOR,
@@ -233,14 +250,27 @@ class FibaroController:
             for device in self._fibaro_device_manager.get_devices()
             if device.parent_fibaro_id == main_device.fibaro_id
         ]
+        # 1) primary types first (a thermostat also exposes a temperature
+        #    child, a door lock an arm button, ...)
+        for device in candidates:
+            for key in (device.type, device.base_type):
+                if key in PRIMARY_TYPES:
+                    return FIBARO_TYPE_LABELS[key]
+        # 2) meaningful roles (security, actuators)
         for device in candidates:
             role = device.properties.get("deviceRole")
-            if role in FIBARO_ROLE_LABELS:
+            if role in FIBARO_ROLE_LABELS and role not in SECONDARY_ROLES:
                 return FIBARO_ROLE_LABELS[role]
+        # 3) any known type
         for device in candidates:
             for key in (device.type, device.base_type):
                 if key in FIBARO_TYPE_LABELS:
                     return FIBARO_TYPE_LABELS[key]
+        # 4) secondary roles (temperature, lux, ...)
+        for device in candidates:
+            role = device.properties.get("deviceRole")
+            if role in FIBARO_ROLE_LABELS:
+                return FIBARO_ROLE_LABELS[role]
         return None
 
     def _create_device_info(self, main_device: DeviceModel) -> None:
@@ -298,6 +328,30 @@ class FibaroController:
     def get_all_devices(self) -> list[DeviceModel]:
         """Return list of all fibaro devices."""
         return self._fibaro_device_manager.get_devices()
+
+    def one_device_per_physical_device(self, prop: str) -> list[DeviceModel]:
+        """Return one device per physical (master) device which exposes prop.
+
+        On HC3 properties like batteryLevel, tamper, dead or firmwareUpdate
+        are repeated on the master and on every child endpoint. To avoid
+        duplicated entities we keep the master when it has the property,
+        otherwise the first child which has it.
+        """
+        groups: dict[int, DeviceModel] = {}
+        for device in self._fibaro_device_manager.get_devices():
+            if prop not in device.properties:
+                continue
+            if device.fibaro_id in self._device_infos:
+                key = device.fibaro_id
+                groups[key] = device  # master always wins
+            else:
+                key = device.parent_fibaro_id
+                if key in self._device_infos:
+                    groups.setdefault(key, device)
+                else:
+                    # orphan (parent is the controller or unknown): own group
+                    groups.setdefault(device.fibaro_id, device)
+        return list(groups.values())
 
     def get_device(self, fibaro_id: int) -> DeviceModel | None:
         """Return a fibaro device by id (mapped to a platform or not)."""
