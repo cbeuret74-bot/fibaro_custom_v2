@@ -24,6 +24,10 @@ officielle (version core **2026.9.0**) avec les ajouts suivants :
   `dead_reason` en attribut) et la disponibilite d'une mise a jour firmware
   (`firmwareUpdate`, versions en attributs) ; attribut `last_breached` (ISO 8601)
   sur les capteurs binaires ; libelles de modele complets pour les roles HC3
+- **Derniere communication** (2.4.0) : capteur horodate `sensor.<...>_last_seen` par
+  appareil sur pile, mis a jour a chaque message du HC (tous endpoints), initialise
+  depuis `lastBreached` / `lastChanged`, conserve au redemarrage ; permet de detecter
+  un module muet (pile vide sans alerte) ; attribut `wake_up_interval_s`
 - **Typemap étendu** : ~30 types d'appareils supplémentaires reconnus
 - **Zones suggérées** : les appareils héritent de la pièce définie dans le HC
 - **pyfibaro 0.8.3 vendorisé** avec 2 patchs :
@@ -39,6 +43,7 @@ Via HACS (dépôt personnalisé) ou copie manuelle du dossier
 
 ## Version
 
+2.4.0 — capteur de derniere communication (detection des modules muets)
 2.3.1 — regroupement par parentId meme si le maitre est invisible (compte non admin)
 2.3.0 — deduplication batterie, sabotage / connectivite / firmware, last_breached
 2.2.0 — capteurs de batterie, classement des appareils par type
