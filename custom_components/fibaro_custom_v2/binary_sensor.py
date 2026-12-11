@@ -1,6 +1,7 @@
 """Support for Fibaro binary sensors."""
 
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any, cast, override
 
 from .pyfibaro.fibaro_device import DeviceModel
@@ -10,7 +11,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import Platform
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -65,13 +66,126 @@ async def async_setup_entry(
 ) -> None:
     """Perform the setup for Fibaro controller devices."""
     controller = entry.runtime_data
-    async_add_entities(
-        [
-            FibaroBinarySensor(device)
-            for device in controller.fibaro_devices[Platform.BINARY_SENSOR]
-        ],
-        True,
+    entities: list[BinarySensorEntity] = [
+        FibaroBinarySensor(device)
+        for device in controller.fibaro_devices[Platform.BINARY_SENSOR]
+    ]
+
+    # Diagnostic sensors, one per physical device
+    entities.extend(
+        FibaroTamperSensor(device)
+        for device in controller.one_device_per_physical_device("tamper")
     )
+    entities.extend(
+        FibaroConnectivitySensor(device)
+        for device in controller.one_device_per_physical_device("dead")
+        if not device.is_plugin
+    )
+    entities.extend(
+        FibaroFirmwareSensor(device)
+        for device in controller.one_device_per_physical_device("firmwareUpdate")
+    )
+
+    async_add_entities(entities, True)
+
+
+def _epoch_to_iso(value: Any) -> str | None:
+    """Convert a fibaro epoch timestamp to ISO 8601, None if 0 or invalid."""
+    try:
+        ts = int(value)
+    except (TypeError, ValueError):
+        return None
+    if ts <= 0:
+        return None
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+class FibaroTamperSensor(FibaroEntity, BinarySensorEntity):
+    """Tamper (sabotage) state of a Fibaro device."""
+
+    _attr_device_class = BinarySensorDeviceClass.TAMPER
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, fibaro_device: DeviceModel) -> None:
+        """Initialize the tamper sensor."""
+        super().__init__(fibaro_device)
+        self.entity_id = ENTITY_ID_FORMAT.format(f"{self.ha_id}_tamper")
+        self._attr_name = "Tamper"
+        self._attr_unique_id = f"{fibaro_device.unique_id_str}_tamper"
+
+    @override
+    def update(self) -> None:
+        """Update the state."""
+        super().update()
+        value = self.fibaro_device.properties.get("tamper")
+        if isinstance(value, str):
+            value = value.lower() == "true"
+        self._attr_is_on = bool(value)
+
+
+class FibaroConnectivitySensor(FibaroEntity, BinarySensorEntity):
+    """Reachability of a Fibaro device (inverse of the dead flag)."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, fibaro_device: DeviceModel) -> None:
+        """Initialize the connectivity sensor."""
+        super().__init__(fibaro_device)
+        self.entity_id = ENTITY_ID_FORMAT.format(f"{self.ha_id}_connectivity")
+        self._attr_name = "Connectivity"
+        self._attr_unique_id = f"{fibaro_device.unique_id_str}_connectivity"
+
+    @override
+    def update(self) -> None:
+        """Update the state. This entity stays available even when dead."""
+        self._attr_is_on = not self.fibaro_device.dead
+        self._attr_available = True
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """Expose the dead reason."""
+        attr = dict(super().extra_state_attributes)
+        if self.fibaro_device.has_dead_reason:
+            attr["dead_reason"] = self.fibaro_device.dead_reason or None
+        return attr
+
+
+class FibaroFirmwareSensor(FibaroEntity, BinarySensorEntity):
+    """Firmware update availability reported by the Home Center."""
+
+    _attr_device_class = BinarySensorDeviceClass.UPDATE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, fibaro_device: DeviceModel) -> None:
+        """Initialize the firmware sensor."""
+        super().__init__(fibaro_device)
+        self.entity_id = ENTITY_ID_FORMAT.format(f"{self.ha_id}_firmware_update")
+        self._attr_name = "Firmware update"
+        self._attr_unique_id = f"{fibaro_device.unique_id_str}_firmware_update"
+
+    def _info(self) -> dict:
+        info = self.fibaro_device.properties.get("firmwareUpdate")
+        return info if isinstance(info, dict) else {}
+
+    @override
+    def update(self) -> None:
+        """Update the state."""
+        super().update()
+        self._attr_is_on = self._info().get("status") == "Available"
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        """Expose current / available versions and update progress."""
+        info = self._info()
+        attr = dict(super().extra_state_attributes)
+        attr["status"] = info.get("status")
+        attr["installed_version"] = self.fibaro_device.properties.get("zwaveVersion")
+        attr["latest_version"] = info.get("updateVersion") or None
+        attr["progress"] = info.get("progress")
+        return attr
 
 
 class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
@@ -101,7 +215,12 @@ class FibaroBinarySensor(FibaroEntity, BinarySensorEntity):
     @override
     def extra_state_attributes(self) -> Mapping[str, Any]:
         """Return the extra state attributes of the device."""
-        return {**super().extra_state_attributes, **self._own_extra_state_attributes}
+        attr = {**super().extra_state_attributes, **self._own_extra_state_attributes}
+        if "lastBreached" in self.fibaro_device.properties:
+            attr["last_breached"] = _epoch_to_iso(
+                self.fibaro_device.properties.get("lastBreached")
+            )
+        return attr
 
     @override
     def update(self) -> None:
