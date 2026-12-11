@@ -329,6 +329,24 @@ class FibaroController:
         """Return list of all fibaro devices."""
         return self._fibaro_device_manager.get_devices()
 
+    def physical_device_groups(self) -> list[list[DeviceModel]]:
+        """Group endpoints by physical device (master first when present).
+
+        Same grouping rule as one_device_per_physical_device.
+        """
+        devices = self._fibaro_device_manager.get_devices()
+        controller_ids = {d.fibaro_id for d in devices if d.type in CONTROLLER_TYPES}
+        groups: dict[int, list[DeviceModel]] = {}
+        for device in devices:
+            if device.type in CONTROLLER_TYPES:
+                continue
+            parent = device.parent_fibaro_id
+            if parent == 0 or parent in controller_ids:
+                groups.setdefault(device.fibaro_id, []).insert(0, device)
+            else:
+                groups.setdefault(parent, []).append(device)
+        return list(groups.values())
+
     def one_device_per_physical_device(self, prop: str) -> list[DeviceModel]:
         """Return one device per physical device which exposes prop.
 
